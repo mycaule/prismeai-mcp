@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import AdmZip from 'adm-zip';
+import { handleToolCall } from '../src/tools/handlers.js';
 import { extractWorkspaceArchive, isInside } from '../src/workspace-archive.js';
 
 function archive(entries: Record<string, string>): Buffer {
@@ -73,4 +74,27 @@ test('isInside refuses parent, sibling and absolute paths', () => {
 
 test('a name starting with two dots stays inside', () => {
     assert.equal(isInside('/a/ws', '/a/ws/..hidden.yml'), true);
+});
+
+test('pull_workspace itself refuses an escaping archive', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'ws-archive-'));
+    try {
+        const target = join(base, 'ws');
+        const apiClient = {
+            searchWorkspaces: async () => [],
+            exportWorkspace: async () =>
+                archive({
+                    'current/index.yml': 'name: demo',
+                    'current/../escaped.txt': 'pwned',
+                }),
+        } as any;
+        await assert.rejects(
+            handleToolCall('pull_workspace', { path: target, workspace: 'own-wks' }, apiClient),
+            /outside/,
+        );
+        assert.equal(existsSync(join(base, 'escaped.txt')), false);
+        assert.equal(existsSync(join(target, 'index.yml')), false);
+    } finally {
+        rmSync(base, { recursive: true, force: true });
+    }
 });
